@@ -14665,9 +14665,9 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
 })();
 
 // =====================================================================================
-// v2.30.0 (additive) - POSTER DESIGNER, PHASE 2: the two entries in the admin dashboard + lazy loading of the module
+// v2.30.1 (additive; first shipped as v2.30.0) - POSTER DESIGNER, PHASE 2: the two entries in the admin dashboard + lazy loading of the module
 //   Adds "🎨 Poster Designer" and "🎭 Poster Designer Demo" to the admin menu (admins only, same access as the rest of the admin
-//   dashboard). Each opens its own admin tab. The module itself lives in separate files (poster/poster.js, poster/poster.css) that
+//   dashboard). Each opens its own admin tab. The module itself lives in separate files (poster.js + poster.css: next to index.html, or inside a folder named poster) that
 //   are loaded ONLY when one of these is opened. Nothing is read from or written to Firebase; nothing existing is changed.
 //   Kill switch: localStorage.posterOff = '1'.
 // =====================================================================================
@@ -14675,28 +14675,33 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
     'use strict';
     if (window.__posterLoaderV2300) return;
     window.__posterLoaderV2300 = true;
-    window.__APP_BUILD = '2.30.0';
+    window.__APP_BUILD = '2.30.1';
 
     const off = () => { try { return localStorage.getItem('posterOff') === '1'; } catch (e) { return false; } };
     const isAdmin = () => ['ADMIN', 'DEVELOPER', 'SUPER_ADMIN'].includes(String((currentUser && currentUser.role) || '').toUpperCase());
-    const BASE = 'poster/', VER = '0.2.0';
+    const BASES = ['', 'poster/'], VER = '0.2.0';      // the two files can sit next to index.html (like every other file) or inside a folder named "poster"
     const ITEMS = {
         poster: { tab: 'tab-poster', btn: 'drawer-poster-btn', label: '🎨 Poster Designer', demo: false },
         demo: { tab: 'tab-poster-demo', btn: 'drawer-poster-demo-btn', label: '🎭 Poster Designer Demo', demo: true }
     };
     let loadP = null;
+    function tryBase(base) {
+        return new Promise((res) => {
+            try {
+                const s = document.createElement('script'); s.src = base + 'poster.js?v=' + VER; s.async = true;
+                s.onload = () => { if (window.PosterDesigner) { const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = base + 'poster.css?v=' + VER; document.head.appendChild(css); res(true); } else { s.remove(); res(false); } };
+                s.onerror = () => { s.remove(); res(false); };
+                document.head.appendChild(s);
+            } catch (e) { res(false); }
+        });
+    }
     function loadModule() {
         if (window.PosterDesigner) return Promise.resolve(true);
         if (loadP) return loadP;
-        loadP = new Promise((res) => {
-            try {
-                const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = BASE + 'poster.css?v=' + VER; document.head.appendChild(css);
-                const s = document.createElement('script'); s.src = BASE + 'poster.js?v=' + VER; s.async = true;
-                s.onload = () => res(!!window.PosterDesigner);
-                s.onerror = () => { loadP = null; res(false); };
-                document.head.appendChild(s);
-            } catch (e) { loadP = null; res(false); }
-        });
+        loadP = (async () => {
+            for (const base of BASES) { if (await tryBase(base)) return true; }
+            loadP = null; return false;
+        })();
         return loadP;
     }
     async function open(key) {
@@ -14712,7 +14717,7 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
         tab.innerHTML = '<div style="padding:24px;color:#64748b">Loading Poster Designer…</div>';
         const ok = await loadModule();
         if (ok && window.PosterDesigner) window.PosterDesigner.mount(tab, { demo: it.demo, onOpen: open });
-        else tab.innerHTML = '<div style="padding:16px;border-radius:14px;background:#fef2f2;border:1.5px solid #fca5a5;color:#991b1b;font-weight:600">Poster Designer files could not be loaded. Please check that the "poster" folder (poster.js and poster.css) is uploaded next to index.html, then try again.</div>';
+        else tab.innerHTML = '<div style="padding:16px;border-radius:14px;background:#fef2f2;border:1.5px solid #fca5a5;color:#991b1b;font-weight:600">Poster Designer files could not be loaded. Please upload poster.js and poster.css next to index.html (or inside a folder named "poster"), then try again.</div>';
     }
     function ensure() {
         const nav = document.getElementById('admin-menu'), anchor = document.getElementById('tab-inventory'), main = anchor && anchor.parentElement;
@@ -14731,5 +14736,5 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
         });
     }
     setInterval(() => { try { ensure(); } catch (e) { /* display only */ } }, 1500);
-    window.__poster = { open, loadModule, version: '2.30.0' };
+    window.__poster = { open, loadModule, version: '2.30.1' };
 })();
