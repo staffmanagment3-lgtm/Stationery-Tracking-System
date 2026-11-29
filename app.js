@@ -4823,7 +4823,8 @@ window.initNewTeacherDashboard = function(adecNumber) {
                             signature: signatureDataUrl,
                             pickupLocation: "Awaiting Admin Details",
                             requestedAt: new Date().toISOString(),
-                            stockDeducted: false
+                            stockDeducted: false,
+                            ...(typeof window.__purposeFields === 'function' ? window.__purposeFields() : {})   // v2.29.0 hook: the event / purpose, only for staff who have a Purpose Rule
                         };
 
                         const cleanOrderData = typeof sanitizeForFirebase === 'function' ? sanitizeForFirebase(orderData) : orderData;
@@ -14413,4 +14414,322 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
     }
     setInterval(() => { try { ensureButtons(); } catch (e) { /* display only */ } }, 2000);
     window.__pushDoctor = { open, gather, sendTest, explain, version: '2.28.0' };
+})();
+
+// =====================================================================================
+// v2.29.0 (additive) - PURPOSE RULES: "this staff member must say WHAT EVENT the items are for"
+//   ADMIN  menu "🎯 Purpose Rules": pick one staff member (name / ADEK) and switch the rule ON (optional label, e.g. "School Project").
+//          Only the staff you choose are affected; everybody else orders exactly as before.
+//   TEACHER (with the rule ON)  before signing an order a box asks for: event name (suggests his earlier events), details, and the
+//          date (filled in automatically with today, can be changed). Nothing is sent without an event name.
+//          The order is saved with purposeEvent / purposeDetails / purposeDate / purposeLabel.
+//   ADMIN  sees the event on the request card, and "📊 Event Report" groups all such orders by event: items and quantities per
+//          event, per staff, for a date range, with CSV download.
+//   NEEDS in Firebase Rules:  "purposeRules": {".read": true, ".write": true}      Kill switch: localStorage.purposeOff = '1'
+// =====================================================================================
+(function () {
+    'use strict';
+    if (window.__purposeV2290) return;
+    window.__purposeV2290 = true;
+    window.__APP_BUILD = '2.29.0';
+
+    const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } };
+    const off = () => lsGet('purposeOff') === '1';
+    const role = () => String((currentUser && currentUser.role) || '').toUpperCase();
+    const isAdmin = () => ['ADMIN', 'DEVELOPER', 'SUPER_ADMIN'].includes(role());
+    const isTeacher = () => role() === 'TEACHER';
+    const safeKey = (v) => String(v || '').replace(/[.#$\[\]\/]/g, '_');
+    const myAdec = () => String((currentUser && (currentUser.adecPassNumber || currentUser.uid)) || '');
+    const adminName = () => sessionStorage.getItem('userName') || (currentUser && currentUser.name) || (currentUser && currentUser.uid) || 'Admin';
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const toast = (m, t) => { try { if (typeof showToast === 'function') showToast(m, t || 'success'); } catch (e) { /* ignore */ } };
+    const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+    (function css() {
+        if (document.getElementById('pp-style')) return;
+        const st = document.createElement('style'); st.id = 'pp-style';
+        st.textContent = [
+            '#ppOv{position:fixed;inset:0;z-index:100005;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:12px}',
+            '#ppOv .bx{background:#fff;color:#111827;width:min(580px,100%);max-height:92dvh;display:flex;flex-direction:column;border-radius:18px;font:14px/1.45 system-ui,sans-serif;overflow:hidden}',
+            '#ppOv .hd{padding:14px 16px;background:#0f1a3a;color:#fff;display:flex;justify-content:space-between;align-items:center}',
+            '#ppOv .hd button{background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:10px;min-width:38px;min-height:38px;font-size:18px}',
+            '#ppOv .bd{padding:14px 16px;overflow:auto;flex:1}',
+            '#ppOv .ft{padding:12px 16px;border-top:1px solid #e5e7eb;display:flex;gap:8px;flex-wrap:wrap}',
+            '#ppOv input,#ppOv textarea,#ppOv select{width:100%;box-sizing:border-box;border:1.5px solid #d6dbe8;border-radius:12px;padding:10px 12px;font:16px system-ui,sans-serif;margin-top:4px}',
+            '#ppOv label{display:block;margin-top:10px;font-weight:700}',
+            '#ppOv .row{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid #e5e7eb;border-radius:12px;margin-top:8px}',
+            '#ppOv .row.pick{cursor:pointer}',
+            '#ppOv .tx{flex:1;min-width:0}',
+            '#ppOv small{color:#6b7280}',
+            '#ppOv button.pr,#ppOv button.sc,#ppOv button.dg{min-height:44px;border-radius:12px;border:0;font-weight:700;font-size:15px;padding:0 14px;cursor:pointer}',
+            '#ppOv button.pr{background:#2563eb;color:#fff;flex:1}#ppOv button.sc{background:#e5e7eb;color:#111827}#ppOv button.dg{background:#fee2e2;color:#991b1b}',
+            '#ppOv table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}#ppOv th,#ppOv td{border-bottom:1px solid #eef1f8;padding:6px 4px;text-align:left;vertical-align:top}',
+            '#ppOv .tab{display:flex;gap:6px;margin-bottom:10px}#ppOv .tab button{flex:1;min-height:40px;border-radius:10px;border:1.5px solid #d6dbe8;background:#fff;font-weight:700}#ppOv .tab button.on{background:#0f1a3a;color:#fff;border-color:#0f1a3a}',
+            '.pp-chip{margin:6px 0;padding:6px 10px;border-radius:10px;background:#eef2ff;color:#3730a3;font:600 13px/1.4 system-ui,sans-serif}'
+        ].join('\n');
+        document.head.appendChild(st);
+    })();
+
+    let ov = null;
+    const closeOv = () => { if (ov) { ov.remove(); ov = null; } };
+    function openOv(title, body, foot) {
+        closeOv(); ov = document.createElement('div'); ov.id = 'ppOv';
+        ov.innerHTML = '<div class="bx" role="dialog" aria-modal="true"><div class="hd"><b>' + title + '</b><button type="button" class="x" aria-label="Close">✕</button></div><div class="bd"></div><div class="ft"></div></div>';
+        document.body.appendChild(ov); ov.querySelector('.x').onclick = closeOv;
+        if (body) ov.querySelector('.bd').innerHTML = body; if (foot !== undefined) ov.querySelector('.ft').innerHTML = foot;
+        return ov;
+    }
+
+    // =================================================================================
+    // TEACHER side
+    // =================================================================================
+    let rule = null, ruleKey = '', ruleOn = false, unsub = null, ctx = null;
+    const ruleActive = () => !off() && isTeacher() && !!(rule && rule.on === true);
+    function startRuleWatch() {
+        if (ruleOn || off() || !isTeacher()) return;
+        const key = safeKey(myAdec()); if (!key) return; ruleOn = true; ruleKey = key;
+        try { const c = JSON.parse(lsGet('pr_rule_' + key) || 'null'); if (c && typeof c === 'object') rule = c; } catch (e) { /* ignore */ }      // saved copy first (also offline)
+        try { unsub = onValue(ref(db, 'purposeRules/' + key), (s) => { rule = s.val() || null; lsSet('pr_rule_' + key, JSON.stringify(rule)); }, () => { /* rules not added yet: keep the saved copy */ }); } catch (e) { console.warn('purpose rule watch failed', e); }
+    }
+    const prevEvents = () => { try { return JSON.parse(lsGet('pr_ev_' + ruleKey) || '[]'); } catch (e) { return []; } };
+    function askPurpose() {
+        return new Promise((resolve) => {
+            const ev = prevEvents(), last = ctx || {};
+            const o = openOv('🎯 What is this order for?', '<p style="margin:0 0 6px"><small>' + esc((rule && rule.label) || 'The store needs to know the purpose of the items you take.') + '</small></p>' +
+                '<label>Event / project name *</label><input type="text" id="ppEv" maxlength="80" list="ppEvL" autocomplete="off" placeholder="e.g. Annual Day decoration" value="' + esc(last.eventName || '') + '"><datalist id="ppEvL">' + ev.map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
+                '<label>Details (optional)</label><textarea id="ppDt" rows="3" maxlength="200" placeholder="Who / where / what for">' + esc(last.eventDetails || '') + '</textarea>' +
+                '<label>Date</label><input type="date" id="ppDate" value="' + esc(last.eventDate || today()) + '"><div id="ppEr" style="color:#b91c1c;margin-top:8px;font-weight:700"></div>',
+                '<button class="sc" type="button" id="ppNo">Cancel</button><button class="pr" type="button" id="ppGo">Continue to sign</button>');
+            let done = false; const fin = (v) => { if (done) return; done = true; closeOv(); resolve(v); };
+            o.querySelector('#ppNo').onclick = () => fin(false); o.querySelector('.x').onclick = () => fin(false);
+            o.querySelector('#ppGo').onclick = () => {
+                const name = o.querySelector('#ppEv').value.trim().replace(/\s+/g, ' ');
+                if (name.length < 2) { o.querySelector('#ppEr').textContent = 'Please write the event / project name.'; return; }
+                ctx = { eventName: name, eventDetails: o.querySelector('#ppDt').value.trim(), eventDate: o.querySelector('#ppDate').value || today(), label: (rule && rule.label) || '' };
+                const l = prevEvents().filter((x) => x.toLowerCase() !== name.toLowerCase()); l.unshift(name); lsSet('pr_ev_' + ruleKey, JSON.stringify(l.slice(0, 12)));
+                fin(true);
+            };
+            setTimeout(() => { try { o.querySelector('#ppEv').focus(); } catch (e) { /* ignore */ } }, 60);
+        });
+    }
+    // the order is written by the sheet; it spreads this into the order (one documented hook in the sheet)
+    window.__purposeFields = function () {
+        try {
+            if (!ruleActive() || !ctx) return {};
+            const f = { purposeRequired: true, purposeEvent: ctx.eventName, purposeDetails: ctx.eventDetails || '', purposeDate: ctx.eventDate || today(), purposeLabel: ctx.label || '' };
+            ctx = null; return f;
+        } catch (e) { return {}; }
+    };
+    function wrapSheet() {
+        if (!ruleActive() || !window.__sheetApi) return;
+        const ts = document.getElementById('toSign'), cf = document.getElementById('conf');
+        if (ts && typeof ts.onclick === 'function' && ts.onclick.__sg && !ts.onclick.__pp) {
+            const o = ts.onclick; const w = async function (ev) { if (ruleActive() && Object.keys(window.__sheetApi.cart()).length) { if (!(await askPurpose())) return; } return o.call(this, ev); }; w.__sg = 1; w.__pp = 1; ts.onclick = w;
+        }
+        if (cf && typeof cf.onclick === 'function' && cf.onclick.__sg && !cf.onclick.__pp) {
+            const o = cf.onclick; const w = async function (ev) {
+                if (ruleActive() && Object.keys(window.__sheetApi.cart()).length && !(ctx && ctx.eventName)) { toast('Please tell the store what this order is for.', 'error'); await askPurpose(); return; }
+                return o.call(this, ev);
+            }; w.__sg = 1; w.__pp = 1; cf.onclick = w;
+        }
+    }
+
+    // =================================================================================
+    // ADMIN side: rules screen, request-card chip, event report
+    // =================================================================================
+    let rules = {}, rulesOn = false, ordersMap = {}, ordersOn = false, usersCache = null;
+    function startAdminWatch() {
+        if (off() || !isAdmin()) return;
+        if (!rulesOn) { rulesOn = true; try { onValue(ref(db, 'purposeRules'), (s) => { rules = s.val() || {}; if (ov && ov.dataset.k === 'rules') drawRules(); }, () => { /* rules not added yet */ }); } catch (e) { /* ignore */ } }
+        if (!ordersOn) { ordersOn = true; try { addListener(ref(db, 'orders'), (s) => { ordersMap = s.val() || {}; decorateCards(); }); } catch (e) { /* ignore */ } }
+    }
+    function decorateCards() {
+        const list = document.getElementById('admin-requests-list'); if (!list || off()) return;
+        list.querySelectorAll('.rq-approve').forEach((a) => {
+            const m = /\(event,\s*'([^']+)'\)/.exec(a.getAttribute('onclick') || ''); if (!m) return;
+            let card = a.parentElement; while (card && card !== list && !card.querySelector('.req-item')) card = card.parentElement;
+            if (!card || card === list) return;
+            const o = ordersMap[m[1]]; const old = card.querySelector('.pp-chip');
+            if (!o || !o.purposeEvent) { if (old) old.remove(); return; }
+            const txt = '🎯 ' + (o.purposeLabel ? o.purposeLabel + ': ' : '') + o.purposeEvent + (o.purposeDate ? ' · ' + o.purposeDate : '') + (o.purposeDetails ? ' — ' + o.purposeDetails : '');
+            if (old) { if (old.textContent !== txt) old.textContent = txt; return; }
+            const d = document.createElement('div'); d.className = 'pp-chip'; d.textContent = txt; card.insertBefore(d, card.firstChild);
+        });
+    }
+    function watchList() { const l = document.getElementById('admin-requests-list'); if (l && !l.__ppObs) { l.__ppObs = new MutationObserver(decorateCards); l.__ppObs.observe(l, { childList: true, subtree: true }); decorateCards(); } }
+
+    async function loadUsers() {
+        if (usersCache && Date.now() - usersCache.at < 600000) return usersCache.list;
+        const v = (await get(ref(db, 'users'))).val() || {};
+        const list = Object.entries(v).filter(([, u]) => u && typeof u === 'object' && !['ADMIN', 'DEVELOPER', 'SUPER_ADMIN'].includes(String(u.role || '').toUpperCase())).map(([id, u]) => ({ id, adec: String(u.adecPassNumber || id), name: String(u.name || id), designation: String(u.designation || '') }));
+        usersCache = { at: Date.now(), list }; return list;
+    }
+    function openMain(tab) {
+        if (off() || !isAdmin()) return;
+        startAdminWatch();
+        const o = openOv('🎯 Purpose Rules', '', '<button class="sc" type="button" id="ppX">Close</button>'); o.dataset.k = tab || 'rules';
+        o.querySelector('#ppX').onclick = closeOv;
+        o.querySelector('.bd').innerHTML = '<div class="tab"><button type="button" data-t="rules">Rules</button><button type="button" data-t="report">📊 Event Report</button></div><div id="ppBody"></div>';
+        o.querySelectorAll('.tab button').forEach((b) => { b.onclick = () => { o.dataset.k = b.dataset.t; draw(); }; });
+        const draw = () => { o.querySelectorAll('.tab button').forEach((b) => b.classList.toggle('on', b.dataset.t === o.dataset.k)); if (o.dataset.k === 'report') drawReport(); else drawRules(); };
+        draw();
+    }
+    function drawRules() {
+        const body = ov && ov.querySelector('#ppBody'); if (!body) return;
+        const ks = Object.keys(rules || {}).filter((k) => rules[k] && typeof rules[k] === 'object');
+        body.innerHTML = '<p style="margin:0 0 8px"><small>Staff with a rule ON must write the event / project name for every order. Everyone else orders normally.</small></p>' +
+            (ks.length ? ks.map((k) => { const r = rules[k]; return '<div class="row"><div class="tx"><b>' + esc(r.staffName || k) + '</b> <small>' + esc(r.adec || k) + '</small><br><small>' + esc(r.label || 'Purpose required') + ' · ' + (r.on ? '<b style="color:#15803d">ON</b>' : '<b style="color:#b91c1c">OFF</b>') + '</small></div><button class="sc" type="button" data-tg="' + esc(k) + '">' + (r.on ? 'Turn OFF' : 'Turn ON') + '</button><button class="dg" type="button" data-rm="' + esc(k) + '">Remove</button></div>'; }).join('') : '<div class="row"><small>No rule yet.</small></div>') +
+            '<label>Add a rule: search staff</label><input type="search" id="ppS" placeholder="Name or ADEK" autocomplete="off"><div id="ppSL"></div>';
+        const inp = body.querySelector('#ppS'), list = body.querySelector('#ppSL');
+        let users = null;
+        const show = async () => {
+            const t = inp.value.toLowerCase().trim(); if (!t) { list.innerHTML = ''; return; }
+            if (!users) { try { users = await loadUsers(); } catch (e) { list.innerHTML = '<div class="row"><small>Could not load staff list.</small></div>'; return; } }
+            list.innerHTML = users.filter((u) => (u.name + ' ' + u.adec).toLowerCase().includes(t)).slice(0, 12).map((u) => '<div class="row pick" data-id="' + esc(u.id) + '"><div class="tx"><b>' + esc(u.name) + '</b> <small>' + esc(u.adec) + (u.designation ? ' · ' + esc(u.designation) : '') + '</small></div></div>').join('') || '<div class="row"><small>No staff found.</small></div>';
+        };
+        inp.addEventListener('input', show);
+        list.onclick = (e) => {
+            const r = e.target.closest('.row.pick'); if (!r || !users) return; const u = users.find((x) => x.id === r.dataset.id); if (!u) return;
+            const lab = prompt('Label for ' + u.name + ' (optional), e.g. School Project:', 'Purpose required'); if (lab === null) return;
+            saveRule(u, lab.trim() || 'Purpose required');
+        };
+        body.onclick = async (e) => {
+            const tg = e.target.closest('[data-tg]'), rm = e.target.closest('[data-rm]');
+            try {
+                if (tg) { const k = tg.dataset.tg; await update(ref(db, 'purposeRules/' + k), { on: !(rules[k] && rules[k].on), setBy: adminName(), setAt: new Date().toISOString() }); }
+                if (rm && confirm('Remove this rule? The staff will order normally again.')) await set(ref(db, 'purposeRules/' + rm.dataset.rm), null);
+            } catch (er) { toast(denied(er), 'error'); }
+        };
+    }
+    const denied = (er) => /permission|denied/i.test(String(er && er.message)) ? 'Firebase Rules block "purposeRules". Add  "purposeRules": {".read": true, ".write": true}  and Publish.' : 'Could not save: ' + (er && er.message ? er.message : er);
+    async function saveRule(u, label) {
+        try {
+            await set(ref(db, 'purposeRules/' + safeKey(u.adec)), { on: true, label, adec: u.adec, staffName: u.name, setBy: adminName(), setAt: new Date().toISOString() });
+            try { await logActivity('Purpose rule ON', u.name + ' (' + u.adec + '): ' + label); } catch (e) { /* log only */ }
+            toast('Rule ON for ' + u.name);
+        } catch (er) { toast(denied(er), 'error'); }
+    }
+
+    // ----- event report -----
+    let repFrom = '', repTo = '';
+    function reportRows() {
+        const from = repFrom || (today().slice(0, 8) + '01'), to = repTo || today(), out = [];
+        Object.values(ordersMap || {}).forEach((o) => {
+            if (!o || !o.purposeEvent) return;
+            const d = String(o.purposeDate || o.timestamp || '').slice(0, 10); if (d < from || d > to) return;
+            const dead = /cancel|reject/i.test(String(o.status || ''));
+            (o.items || []).forEach((it) => out.push({ event: o.purposeEvent, key: String(o.purposeEvent).trim().toLowerCase(), date: d, teacher: o.teacherName || o.teacherUid, adec: o.teacherUid, orderId: o.orderId, status: o.status || '', item: it.itemName, sn: it.serialNumber, qty: Number(it.issuedQty ?? it.requestQuantity ?? 0) || 0, unit: it.unit || '', dead, label: o.purposeLabel || '', details: o.purposeDetails || '' }));
+        });
+        return out.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    function drawReport() {
+        const body = ov && ov.querySelector('#ppBody'); if (!body) return;
+        const from = repFrom || (today().slice(0, 8) + '01'), to = repTo || today();
+        const rows = reportRows().filter((r) => !r.dead);
+        const g = {}; rows.forEach((r) => { const e = g[r.key] = g[r.key] || { name: r.event, dates: new Set(), staff: new Set(), orders: new Set(), items: {} }; e.dates.add(r.date); e.staff.add(r.teacher); e.orders.add(r.orderId); const ik = (r.item || '') + '|' + (r.sn || ''); e.items[ik] = e.items[ik] || { item: r.item, unit: r.unit, qty: 0 }; e.items[ik].qty += r.qty; });
+        body.innerHTML = '<div style="display:flex;gap:8px"><div style="flex:1"><label>From</label><input type="date" id="ppF" value="' + from + '"></div><div style="flex:1"><label>To</label><input type="date" id="ppT" value="' + to + '"></div></div>' +
+            (Object.keys(g).length ? Object.values(g).map((e) => '<div style="border:1px solid #e5e7eb;border-radius:14px;padding:10px;margin-top:10px"><b>🎯 ' + esc(e.name) + '</b><br><small>' + [...e.dates].sort().join(', ') + ' · ' + [...e.staff].map(esc).join(', ') + ' · ' + e.orders.size + ' order' + (e.orders.size > 1 ? 's' : '') + '</small><table><tr><th>Item</th><th>Qty</th></tr>' + Object.values(e.items).map((i) => '<tr><td>' + esc(i.item) + '</td><td>' + i.qty + ' ' + esc(i.unit) + '</td></tr>').join('') + '</table></div>').join('') : '<div class="row"><small>No orders with an event in this period.</small></div>');
+        const f = body.querySelector('#ppF'), t = body.querySelector('#ppT');
+        f.onchange = () => { repFrom = f.value; drawReport(); }; t.onchange = () => { repTo = t.value; drawReport(); };
+        const ft = ov.querySelector('.ft'); ft.innerHTML = '<button class="sc" type="button" id="ppX2">Close</button><button class="pr" type="button" id="ppCsv">⬇ Download CSV</button>';
+        ft.querySelector('#ppX2').onclick = closeOv; ft.querySelector('#ppCsv').onclick = () => csv(from, to);
+    }
+    function csv(from, to) {
+        const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+        const rows = reportRows();
+        const lines = [['Event', 'Event date', 'Staff', 'ADEK', 'Order', 'Status', 'Item', 'Serial', 'Quantity', 'Unit', 'Details'].map(q).join(',')].concat(rows.map((r) => [r.event, r.date, r.teacher, r.adec, r.orderId, r.status, r.item, r.sn, r.qty, r.unit, r.details].map(q).join(',')));
+        const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'event-report-' + from + '_to_' + to + '.csv'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    }
+
+    function ensureMenu() {
+        const nav = document.getElementById('admin-menu'); if (!nav) return;
+        const have = document.getElementById('drawer-pp-btn');
+        if (!isAdmin() || off()) { if (have) have.remove(); return; }
+        if (have) return;
+        const b = document.createElement('button'); b.id = 'drawer-pp-btn'; b.type = 'button'; b.className = 'drawer-item'; b.textContent = '🎯 Purpose Rules';
+        b.addEventListener('click', () => { const c = document.getElementById('close-drawer-btn'); if (c) c.click(); openMain('rules'); });
+        nav.insertBefore(b, document.getElementById('drawer-backup-btn') || document.getElementById('logout-btn-admin') || null);
+    }
+    setInterval(() => {
+        try {
+            if (!currentUser || off()) return;
+            if (isAdmin()) { ensureMenu(); startAdminWatch(); watchList(); }
+            else if (isTeacher()) { startRuleWatch(); wrapSheet(); }
+        } catch (e) { /* display only */ }
+    }, 700);
+    const prevLogout = window.handleUserLogout;
+    if (typeof prevLogout === 'function') window.handleUserLogout = async function () { try { if (unsub) unsub(); } catch (e) { /* ignore */ } unsub = null; ruleOn = false; rule = null; ctx = null; closeOv(); return prevLogout.apply(this, arguments); };
+    window.__purpose = { open: openMain, ask: askPurpose, rule: () => rule, version: '2.29.0' };
+})();
+
+// =====================================================================================
+// v2.30.0 (additive) - POSTER DESIGNER, PHASE 2: the two entries in the admin dashboard + lazy loading of the module
+//   Adds "🎨 Poster Designer" and "🎭 Poster Designer Demo" to the admin menu (admins only, same access as the rest of the admin
+//   dashboard). Each opens its own admin tab. The module itself lives in separate files (poster/poster.js, poster/poster.css) that
+//   are loaded ONLY when one of these is opened. Nothing is read from or written to Firebase; nothing existing is changed.
+//   Kill switch: localStorage.posterOff = '1'.
+// =====================================================================================
+(function () {
+    'use strict';
+    if (window.__posterLoaderV2300) return;
+    window.__posterLoaderV2300 = true;
+    window.__APP_BUILD = '2.30.0';
+
+    const off = () => { try { return localStorage.getItem('posterOff') === '1'; } catch (e) { return false; } };
+    const isAdmin = () => ['ADMIN', 'DEVELOPER', 'SUPER_ADMIN'].includes(String((currentUser && currentUser.role) || '').toUpperCase());
+    const BASE = 'poster/', VER = '0.2.0';
+    const ITEMS = {
+        poster: { tab: 'tab-poster', btn: 'drawer-poster-btn', label: '🎨 Poster Designer', demo: false },
+        demo: { tab: 'tab-poster-demo', btn: 'drawer-poster-demo-btn', label: '🎭 Poster Designer Demo', demo: true }
+    };
+    let loadP = null;
+    function loadModule() {
+        if (window.PosterDesigner) return Promise.resolve(true);
+        if (loadP) return loadP;
+        loadP = new Promise((res) => {
+            try {
+                const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = BASE + 'poster.css?v=' + VER; document.head.appendChild(css);
+                const s = document.createElement('script'); s.src = BASE + 'poster.js?v=' + VER; s.async = true;
+                s.onload = () => res(!!window.PosterDesigner);
+                s.onerror = () => { loadP = null; res(false); };
+                document.head.appendChild(s);
+            } catch (e) { loadP = null; res(false); }
+        });
+        return loadP;
+    }
+    async function open(key) {
+        const it = ITEMS[key] || ITEMS.poster, tab = document.getElementById(it.tab), btn = document.getElementById(it.btn);
+        if (!tab) return;
+        document.querySelectorAll('.drawer-item').forEach((i) => i.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        document.querySelectorAll('.admin-tab').forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
+        const c = document.getElementById('close-drawer-btn'); if (c) c.click();
+        try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch (e) { /* ignore */ }
+        if (tab.__pdMounted) return;
+        tab.innerHTML = '<div style="padding:24px;color:#64748b">Loading Poster Designer…</div>';
+        const ok = await loadModule();
+        if (ok && window.PosterDesigner) window.PosterDesigner.mount(tab, { demo: it.demo, onOpen: open });
+        else tab.innerHTML = '<div style="padding:16px;border-radius:14px;background:#fef2f2;border:1.5px solid #fca5a5;color:#991b1b;font-weight:600">Poster Designer files could not be loaded. Please check that the "poster" folder (poster.js and poster.css) is uploaded next to index.html, then try again.</div>';
+    }
+    function ensure() {
+        const nav = document.getElementById('admin-menu'), anchor = document.getElementById('tab-inventory'), main = anchor && anchor.parentElement;
+        if (!nav || !main) return;
+        const allowed = typeof currentUser !== 'undefined' && currentUser && isAdmin() && !off();
+        Object.keys(ITEMS).forEach((k) => {
+            const it = ITEMS[k]; let tab = document.getElementById(it.tab), btn = document.getElementById(it.btn);
+            if (!allowed) { if (btn) btn.remove(); if (tab) tab.remove(); return; }
+            if (!tab) { tab = document.createElement('div'); tab.id = it.tab; tab.className = 'admin-tab'; main.appendChild(tab); }
+            if (!btn) {
+                btn = document.createElement('button'); btn.id = it.btn; btn.type = 'button'; btn.className = 'drawer-item'; btn.textContent = it.label;
+                btn.addEventListener('click', () => open(k));
+                const before = document.getElementById('drawer-backup-btn') || document.getElementById('logout-btn-admin') || null;
+                nav.insertBefore(btn, before);
+            }
+        });
+    }
+    setInterval(() => { try { ensure(); } catch (e) { /* display only */ } }, 1500);
+    window.__poster = { open, loadModule, version: '2.30.0' };
 })();

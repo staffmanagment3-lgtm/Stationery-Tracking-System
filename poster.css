@@ -1,0 +1,32 @@
+/* Poster Designer - Phase 2 (dashboard module + workspace shell). Everything is namespaced with .pd- so nothing else on the page is touched. */
+.pd-root{--pd-ink:#0f1a3a;--pd-accent:#2563eb;--pd-line:#dfe5f1;--pd-soft:#f4f7fc;color:#111827;font-family:inherit}
+.pd-wrap{display:flex;flex-direction:column;gap:16px}
+.pd-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.pd-head h2{margin:0;font-size:clamp(20px,3.4vw,26px);color:var(--pd-ink);display:flex;align-items:center;gap:10px}
+.pd-head p{margin:4px 0 0;color:#475569}
+.pd-badge{display:inline-block;padding:4px 12px;border-radius:999px;font-weight:800;font-size:12px;letter-spacing:.06em;background:#fef3c7;color:#92400e;border:1.5px solid #f59e0b}
+.pd-banner{padding:10px 14px;border-radius:12px;background:#fffbeb;border:1.5px solid #f59e0b;color:#78350f;font-weight:600}
+.pd-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pd-card{display:flex;gap:14px;align-items:flex-start;text-align:left;background:#fff;border:2px solid var(--pd-line);border-radius:16px;padding:16px;cursor:pointer;transition:border-color .15s,box-shadow .15s;font:inherit;color:inherit}
+.pd-card:hover{border-color:var(--pd-accent);box-shadow:0 6px 18px rgba(37,99,235,.12)}
+.pd-card.on{border-color:var(--pd-accent);background:#f0f6ff}
+.pd-ico{flex:none;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff}
+.pd-ico.demo{background:linear-gradient(135deg,#f59e0b,#ef4444)}
+.pd-card b{display:block;font-size:17px;color:var(--pd-ink)}
+.pd-card span.d{display:block;margin-top:4px;color:#475569;font-size:14px;line-height:1.4}
+.pd-work{display:grid;grid-template-columns:64px minmax(0,1fr) 220px;gap:12px;min-height:420px}
+.pd-tools,.pd-panel{background:var(--pd-soft);border:1.5px solid var(--pd-line);border-radius:14px;padding:10px}
+.pd-tools{display:flex;flex-direction:column;gap:8px;align-items:center}
+.pd-tool{width:44px;height:44px;border-radius:12px;border:1.5px solid var(--pd-line);background:#fff;font-size:20px;opacity:.55;cursor:not-allowed}
+.pd-stage{background:repeating-conic-gradient(#e9edf5 0% 25%,#f6f8fc 0% 50%) 50%/20px 20px;border:1.5px solid var(--pd-line);border-radius:14px;display:grid;place-items:center;padding:16px;overflow:auto}
+.pd-sheet{width:min(100%,360px);aspect-ratio:210/297;background:#fff;box-shadow:0 10px 30px rgba(15,26,58,.18);border-radius:4px;display:grid;place-items:center;text-align:center;padding:20px;color:#64748b;font-size:14px}
+.pd-panel h4{margin:0 0 8px;font-size:14px;color:var(--pd-ink)}
+.pd-panel .ph{padding:10px;border:1.5px dashed var(--pd-line);border-radius:10px;color:#94a3b8;font-size:13px;margin-bottom:8px}
+.pd-note{padding:10px 14px;border-radius:12px;background:var(--pd-soft);border:1.5px solid var(--pd-line);color:#475569;font-size:14px}
+.pd-err{padding:16px;border-radius:14px;background:#fef2f2;border:1.5px solid #fca5a5;color:#991b1b;font-weight:600}
+@media (max-width:760px){
+  .pd-cards{grid-template-columns:1fr}
+  .pd-work{grid-template-columns:1fr;min-height:0}
+  .pd-tools{flex-direction:row;flex-wrap:wrap;justify-content:center}
+  .pd-sheet{width:min(100%,300px)}
+}
