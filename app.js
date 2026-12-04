@@ -14665,7 +14665,7 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
 })();
 
 // =====================================================================================
-// v2.30.1 (additive; first shipped as v2.30.0) - POSTER DESIGNER, PHASE 2: the two entries in the admin dashboard + lazy loading of the module
+// v2.31.0 (additive; the Poster Designer loader first shipped in v2.30.0) - POSTER DESIGNER, PHASE 2/3: the two entries in the admin dashboard + lazy loading of the module
 //   Adds "🎨 Poster Designer" and "🎭 Poster Designer Demo" to the admin menu (admins only, same access as the rest of the admin
 //   dashboard). Each opens its own admin tab. The module itself lives in separate files (poster.js + poster.css: next to index.html, or inside a folder named poster) that
 //   are loaded ONLY when one of these is opened. Nothing is read from or written to Firebase; nothing existing is changed.
@@ -14675,11 +14675,11 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
     'use strict';
     if (window.__posterLoaderV2300) return;
     window.__posterLoaderV2300 = true;
-    window.__APP_BUILD = '2.30.1';
+    window.__APP_BUILD = '2.31.0';
 
     const off = () => { try { return localStorage.getItem('posterOff') === '1'; } catch (e) { return false; } };
     const isAdmin = () => ['ADMIN', 'DEVELOPER', 'SUPER_ADMIN'].includes(String((currentUser && currentUser.role) || '').toUpperCase());
-    const BASES = ['', 'poster/'], VER = '0.2.0';      // the two files can sit next to index.html (like every other file) or inside a folder named "poster"
+    const BASES = ['', 'poster/'], VER = '0.3.0';      // the two files can sit next to index.html (like every other file) or inside a folder named "poster"
     const ITEMS = {
         poster: { tab: 'tab-poster', btn: 'drawer-poster-btn', label: '🎨 Poster Designer', demo: false },
         demo: { tab: 'tab-poster-demo', btn: 'drawer-poster-demo-btn', label: '🎭 Poster Designer Demo', demo: true }
@@ -14736,5 +14736,5 @@ window.openDeveloperPanel = typeof openDeveloperPanel !== 'undefined' ? openDeve
         });
     }
     setInterval(() => { try { ensure(); } catch (e) { /* display only */ } }, 1500);
-    window.__poster = { open, loadModule, version: '2.30.1' };
+    window.__poster = { open, loadModule, version: '2.31.0' };
 })();
